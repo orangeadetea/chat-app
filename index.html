@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-time Chat Room</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 flex flex-col h-screen">
+    <!-- Nickname input modal -->
+    <div id="nicknameModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-white p-6 rounded-lg shadow-lg">
+            <h2 class="text-xl font-bold mb-4">Enter your nickname</h2>
+            <input id="nicknameInput" type="text" class="w-full p-2 border rounded mb-4" placeholder="Your nickname" maxlength="20">
+            <div class="flex space-x-2">
+                <button id="submitNickname" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">Confirm</button>
+                <button id="cancelNickname" class="bg-gray-500 text-white px-4 py-2 rounded hover:bg-gray-600">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-blue-600 text-white p-4 text-center">
+        <h1 class="text-xl font-bold">Real-time Chat Room</h1>
+    </div>
+    <div id="chatArea" class="flex-1 p-4 overflow-y-auto"></div>
+    <div class="p-4 bg-white border-t">
+        <div class="flex space-x-2">
+            <input id="textInput" type="text" class="flex-1 p-2 border rounded" placeholder="Type your message..." maxlength="1000">
+            <button id="sendText" class="bg-blue-500 text-white p-2 rounded hover:bg-blue-600">Send</button>
+            <input id="imageInput" type="file" accept="image/*" class="hidden">
+            <button id="sendImage" class="bg-green-500 text-white p-2 rounded hover:bg-green-600">Image</button>
+            <button id="recordVoice" class="bg-red-500 text-white p-2 rounded hover:bg-red-600">Record</button>
+        </div>
+    </div>
+
+    <script>
+        const chatArea = document.getElementById('chatArea');
+        const textInput = document.getElementById('textInput');
+        const sendText = document.getElementById('sendText');
+        const sendImage = document.getElementById('sendImage');
+        const imageInput = document.getElementById('imageInput');
+        const recordVoice = document.getElementById('recordVoice');
+        const nicknameModal = document.getElementById('nicknameModal');
+        const nicknameInput = document.getElementById('nicknameInput');
+        const submitNickname = document.getElementById('submitNickname');
+        const cancelNickname = document.getElementById('cancelNickname');
+
+        let currentNickname = localStorage.getItem('nickname') || '';
+        let ws;
+        let isConnected = false;
+        let mediaRecorder;
+        let audioChunks = [];
+
+        // Show nickname modal
+        function showNicknameModal() {
+            nicknameModal.style.display = 'flex';
+            nicknameInput.value = currentNickname;
+            nicknameInput.focus();
+        }
+
+        // Hide nickname modal
+        function hideNicknameModal() {
+            nicknameModal.style.display = 'none';
+        }
+
+        // Submit nickname
+        submitNickname.addEventListener('click', () => {
+            const nickname = nicknameInput.value.trim();
+            if (nickname) {
+                currentNickname = nickname;
+                localStorage.setItem('nickname', nickname);
+                hideNicknameModal();
+                connectWebSocket();
+            } else {
+                alert('Please enter a nickname!');
+            }
+        });
+
+        // Cancel nickname
+        cancelNickname.addEventListener('click', () => {
+            if (currentNickname) {
+                hideNicknameModal();
+                connectWebSocket();
+            } else {
+                alert('Please enter a nickname to start chatting!');
+            }
+        });
+
+        // Enter key for nickname
+        nicknameInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                submitNickname.click();
+            }
+        });
+
+        // Connect to WebSocket
+        function connectWebSocket() {
+            if (!currentNickname) return;
+
+            // Close existing connection if any
+            if (ws) {
+                ws.close();
+            }
+
+            // Replace with your ClawCloud Run URL (wss://...)
+            ws = new WebSocket('wss://oxmybajcufmr.us-west-1.clawcloudrun.com');
+            
+            ws.onopen = () => {
+                isConnected = true;
+                console.log('WebSocket connected');
+                // Send nickname to server
+                ws.send(JSON.stringify({ type: 'nickname', content: currentNickname }));
+                // Request history
+                ws.send(JSON.stringify({ type: 'get_history' }));
+            };
+
+            ws.onmessage = (event) => {
+                const message = JSON.parse(event.data);
+                if (message.type === 'history') {
+                    // Load history messages
+                    message.content.forEach(msg => displayMessage(msg));
+                } else {
+                    displayMessage(message);
+                }
+            };
+
+            ws.onclose = () => {
+                isConnected = false;
+                console.log('WebSocket disconnected');
+            };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+            };
+        }
+
+        // Display message (with nickname)
+        function displayMessage(message) {
+            const div = document.createElement('div');
+            div.className = 'mb-2 p-2 rounded shadow-sm';
+            
+            const sender = message.nickname || 'System';
+            const timestamp = new Date(message.timestamp).toLocaleTimeString('en-US', { hour12: false });
+            
+            if (message.type === 'text') {
+                div.innerHTML = `<div class="font-bold text-sm text-gray-600">${sender} <span class="text-xs">(${timestamp})</span></div><div>${message.content}</div>`;
+            } else if (message.type === 'image') {
+                const img = document.createElement('img');
+                img.src = message.content;
+                img.className = 'max-w-xs rounded';
+                div.innerHTML = `<div class="font-bold text-sm text-gray-600">${sender} <span class="text-xs">(${timestamp})</span></div>`;
+                div.appendChild(img);
+            } else if (message.type === 'voice') {
+                const audio = document.createElement('audio');
+                audio.controls = true;
+                audio.src = message.content;
+                div.innerHTML = `<div class="font-bold text-sm text-gray-600">${sender} <span class="text-xs">(${timestamp})</span></div>`;
+                div.appendChild(audio);
+            } else if (message.type === 'system') {
+                div.innerHTML = `<div class="text-sm text-gray-500 italic">${message.content}</div>`;
+            }
+            
+            chatArea.appendChild(div);
+            chatArea.scrollTop = chatArea.scrollHeight;
+        }
+
+        // Send text message
+        sendText.addEventListener('click', () => {
+            const content = textInput.value.trim();
+            if (content && isConnected) {
+                ws.send(JSON.stringify({ 
+                    type: 'text', 
+                    content, 
+                    nickname: currentNickname,
+                    timestamp: new Date().toISOString()
+                }));
+                textInput.value = '';
+            } else if (!isConnected) {
+                alert('Please connect to server first!');
+            }
+        });
+
+        // Enter key for text
+        textInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                sendText.click();
+            }
+        });
+
+        // Send image
+        sendImage.addEventListener('click', () => imageInput.click());
+        imageInput.addEventListener('change', () => {
+            const file = imageInput.files[0];
+            if (file && isConnected) {
+                if (file.size > 10 * 1024 * 1024) { // 10MB limit
+                    alert('Image size cannot exceed 10MB!');
+                    return;
+                }
+                const reader = new FileReader();
+                reader.onload = () => {
+                    ws.send(JSON.stringify({ 
+                        type: 'image', 
+                        content: reader.result, 
+                        nickname: currentNickname,
+                        timestamp: new Date().toISOString()
+                    }));
+                };
+                reader.readAsDataURL(file);
+                imageInput.value = '';
+            } else if (!isConnected) {
+                alert('Please connect to server first!');
+            }
+        });
+
+        // Record voice
+        recordVoice.addEventListener('click', async () => {
+            if (mediaRecorder?.state === 'recording') {
+                mediaRecorder.stop();
+                recordVoice.textContent = 'Record';
+                recordVoice.className = 'bg-red-500 text-white p-2 rounded hover:bg-red-600';
+            } else if (isConnected) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+                    mediaRecorder.start();
+                    recordVoice.textContent = 'Stop';
+                    recordVoice.className = 'bg-gray-500 text-white p-2 rounded hover:bg-gray-600';
+                    audioChunks = [];
+
+                    mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+                    mediaRecorder.onstop = () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                            ws.send(JSON.stringify({ 
+                                type: 'voice', 
+                                content: reader.result, 
+                                nickname: currentNickname,
+                                timestamp: new Date().toISOString()
+                            }));
+                        };
+                        reader.readAsDataURL(audioBlob);
+                        stream.getTracks().forEach(track => track.stop());
+                    };
+                } catch (err) {
+                    console.error('Recording error:', err);
+                    alert('Recording failed, check microphone permissions!');
+                }
+            } else {
+                alert('Please connect to server first!');
+            }
+        });
+
+        // Show modal on load if no nickname
+        if (!currentNickname) {
+            showNicknameModal();
+        } else {
+            connectWebSocket();
+        }
+    </script>
+</body>
+</html>
